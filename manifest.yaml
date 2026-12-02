@@ -1,13 +1,13 @@
 dist:
-  module: github.com/florianl/memcache-probe/dist
+  module: github.com/wehzzz/memcache-probe/dist
   name: otelcol-memcache-probe
   description: OpenTelemetry Collector with the memcache probe extension bundled in.
   version: dev
   output_path: ./dist
 
 extensions:
-  - gomod: github.com/florianl/memcache-probe v0.0.0
-    import: github.com/florianl/memcache-probe/memcache
+  - gomod: github.com/wehzzz/memcache-probe v0.0.0
+    import: github.com/wehzzz/memcache-probe/memcache
     path: .
 
 receivers:

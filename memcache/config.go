@@ -6,24 +6,45 @@ import (
 	"strings"
 )
 
-// Constants matching <linux/perf_event.h>
-const (
-	// Cache IDs
-	perfHWCacheL1D = 0 // L1 Data
-	perfHWCacheLLC = 2 // Last Level Cache (L3)
-
-	// Cache Operations
-	perfHWCacheOpRead  = 0
-	perfHWCacheOpWrite = 1
-
-	// Cache Results
-	perfHWCacheResultAccess = 0 // Total references/accesses
-	perfHWCacheResultMiss   = 1 // Misses
+// Perf cache config component types matching <linux/perf_event.h>.
+type (
+	perfHWCacheID     uint64
+	perfHWCacheOp     uint64
+	perfHWCacheResult uint64
 )
 
-// defaultCount is the sample period used if neither count nor freq is set:
-// 4096 << 8 = 2^20 = 1048576, so one sample stands for about a million events.
-const defaultCount = 4096 << 8
+// Constants matching <linux/perf_event.h>
+const (
+	// Perf event types
+	perfTypeHardware uint32 = 0 // PERF_TYPE_HARDWARE
+	perfTypeHWCache  uint32 = 3 // PERF_TYPE_HW_CACHE
+
+	// Hardware event IDs (PERF_TYPE_HARDWARE)
+	perfHWCPUCycles    uint64 = 0 // PERF_COUNT_HW_CPU_CYCLES
+	perfHWInstructions uint64 = 1 // PERF_COUNT_HW_INSTRUCTIONS
+	perfHWCacheMisses  uint64 = 3 // PERF_COUNT_HW_CACHE_MISSES
+	perfHWBranchMisses uint64 = 5 // PERF_COUNT_HW_BRANCH_MISSES
+
+	// Cache IDs (PERF_TYPE_HW_CACHE)
+	perfHWCacheL1D  perfHWCacheID = 0 // L1 Data
+	perfHWCacheL1I  perfHWCacheID = 1 // L1 Instruction
+	perfHWCacheLLC  perfHWCacheID = 2 // Last Level Cache (L3)
+	perfHWCacheDTLB perfHWCacheID = 3 // Data TLB
+	perfHWCacheITLB perfHWCacheID = 4 // Instruction TLB
+
+	// Cache Operations
+	perfHWCacheOpRead  perfHWCacheOp = 0
+	perfHWCacheOpWrite perfHWCacheOp = 1
+
+	// Cache Results
+	perfHWCacheResultAccess perfHWCacheResult = 0 // Total references/accesses
+	perfHWCacheResultMiss   perfHWCacheResult = 1 // Misses
+)
+
+// defaultFreq is the sample frequency in Hz used if neither count nor freq is set.
+// 11 Hz is prime to avoid lockstep aliasing with 10/50/100/1000 Hz timers while
+// keeping 5-event overhead bounded (55 samples/s/core).
+const defaultFreq uint64 = 11
 
 // maxCount is the largest accepted sample period. Sample values are reported
 // as int64, and the period of a sample is scaled up for the time the event
@@ -31,24 +52,31 @@ const defaultCount = 4096 << 8
 const maxCount = 1 << 48
 
 // Supported events, named as in `perf list`.
-var supportedEvents = []cacheEvent{
-	{"L1-dcache-loads", makeCacheConfig(perfHWCacheL1D, perfHWCacheOpRead, perfHWCacheResultAccess)},
-	{"L1-dcache-load-misses", makeCacheConfig(perfHWCacheL1D, perfHWCacheOpRead, perfHWCacheResultMiss)},
-	{"L1-dcache-stores", makeCacheConfig(perfHWCacheL1D, perfHWCacheOpWrite, perfHWCacheResultAccess)},
-	{"L1-dcache-store-misses", makeCacheConfig(perfHWCacheL1D, perfHWCacheOpWrite, perfHWCacheResultMiss)},
-	{"LLC-loads", makeCacheConfig(perfHWCacheLLC, perfHWCacheOpRead, perfHWCacheResultAccess)},
-	{"LLC-load-misses", makeCacheConfig(perfHWCacheLLC, perfHWCacheOpRead, perfHWCacheResultMiss)},
-	{"LLC-stores", makeCacheConfig(perfHWCacheLLC, perfHWCacheOpWrite, perfHWCacheResultAccess)},
-	{"LLC-store-misses", makeCacheConfig(perfHWCacheLLC, perfHWCacheOpWrite, perfHWCacheResultMiss)},
+var supportedEvents = []perfEventSpec{
+	{"L1-dcache-loads", perfTypeHWCache, makeCacheConfig(perfHWCacheL1D, perfHWCacheOpRead, perfHWCacheResultAccess)},
+	{"L1-dcache-load-misses", perfTypeHWCache, makeCacheConfig(perfHWCacheL1D, perfHWCacheOpRead, perfHWCacheResultMiss)},
+	{"L1-dcache-stores", perfTypeHWCache, makeCacheConfig(perfHWCacheL1D, perfHWCacheOpWrite, perfHWCacheResultAccess)},
+	{"L1-dcache-store-misses", perfTypeHWCache, makeCacheConfig(perfHWCacheL1D, perfHWCacheOpWrite, perfHWCacheResultMiss)},
+	{"L1-icache-load-misses", perfTypeHWCache, makeCacheConfig(perfHWCacheL1I, perfHWCacheOpRead, perfHWCacheResultMiss)},
+	{"LLC-loads", perfTypeHWCache, makeCacheConfig(perfHWCacheLLC, perfHWCacheOpRead, perfHWCacheResultAccess)},
+	{"LLC-load-misses", perfTypeHWCache, makeCacheConfig(perfHWCacheLLC, perfHWCacheOpRead, perfHWCacheResultMiss)},
+	{"LLC-stores", perfTypeHWCache, makeCacheConfig(perfHWCacheLLC, perfHWCacheOpWrite, perfHWCacheResultAccess)},
+	{"LLC-store-misses", perfTypeHWCache, makeCacheConfig(perfHWCacheLLC, perfHWCacheOpWrite, perfHWCacheResultMiss)},
+	{"dTLB-load-misses", perfTypeHWCache, makeCacheConfig(perfHWCacheDTLB, perfHWCacheOpRead, perfHWCacheResultMiss)},
+	{"iTLB-load-misses", perfTypeHWCache, makeCacheConfig(perfHWCacheITLB, perfHWCacheOpRead, perfHWCacheResultMiss)},
+	{"branch-misses", perfTypeHardware, perfHWBranchMisses},
+	{"cache-misses", perfTypeHardware, perfHWCacheMisses},
+	{"cpu-cycles", perfTypeHardware, perfHWCPUCycles},
+	{"instructions", perfTypeHardware, perfHWInstructions},
 }
 
-func lookupEvent(name string) (cacheEvent, bool) {
+func lookupEvent(name string) (perfEventSpec, bool) {
 	for _, ev := range supportedEvents {
 		if strings.EqualFold(ev.name, name) {
 			return ev, true
 		}
 	}
-	return cacheEvent{}, false
+	return perfEventSpec{}, false
 }
 
 // Config holds the YAML configuration for the memcache probe. The options
@@ -56,9 +84,9 @@ func lookupEvent(name string) (cacheEvent, bool) {
 //
 //	extensions:
 //	  memcache:
-//	    event: [L1-dcache-load-misses]  # perf record -e
-//	    count: 1048576                  # perf record -c
-//	    # freq: 99                      # perf record -F, instead of count
+//	    event: [LLC-load-misses, L1-dcache-load-misses, L1-icache-load-misses, dTLB-load-misses, branch-misses]
+//	    freq: 11                        # perf record -F (default)
+//	    # count: 1048576                # perf record -c, instead of freq
 type Config struct {
 	Event []string `mapstructure:"event"`
 	Count uint64   `mapstructure:"count"`
@@ -67,7 +95,13 @@ type Config struct {
 
 func createDefaultConfig() *Config {
 	return &Config{
-		Event: []string{"L1-dcache-load-misses"},
+		Event: []string{
+			"LLC-load-misses",
+			"L1-dcache-load-misses",
+			"L1-icache-load-misses",
+			"dTLB-load-misses",
+			"branch-misses",
+		},
 	}
 }
 
@@ -99,13 +133,14 @@ func (c *Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-type cacheEvent struct {
-	name   string
-	config uint64
+type perfEventSpec struct {
+	name      string
+	eventType uint32
+	config    uint64
 }
 
-func (c *Config) cacheEvents() []cacheEvent {
-	events := make([]cacheEvent, 0, len(c.Event))
+func (c *Config) events() []perfEventSpec {
+	events := make([]perfEventSpec, 0, len(c.Event))
 	for _, ev := range c.Event {
 		if found, ok := lookupEvent(ev); ok {
 			events = append(events, found)
@@ -121,12 +156,12 @@ func (c *Config) sampling() (value uint64, freq bool) {
 	case c.Count != 0:
 		return c.Count, false
 	default:
-		return defaultCount, false
+		return defaultFreq, true
 	}
 }
 
-func makeCacheConfig(cache, op, result uint64) uint64 {
-	return cache | (op << 8) | (result << 16)
+func makeCacheConfig(cache perfHWCacheID, op perfHWCacheOp, result perfHWCacheResult) uint64 {
+	return uint64(cache) | (uint64(op) << 8) | (uint64(result) << 16)
 }
 
 func validEvents() []string {

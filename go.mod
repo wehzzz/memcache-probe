@@ -1,6 +1,6 @@
-module github.com/florianl/memcache-probe
+module github.com/wehzzz/memcache-probe
 
-go 1.26.11
+go 1.26.9
 
 tool (
 	github.com/cilium/ebpf/cmd/bpf2go
@@ -16,6 +16,7 @@ require (
 	go.opentelemetry.io/collector/component v1.70.0
 	go.opentelemetry.io/collector/extension v1.70.0
 	go.opentelemetry.io/ebpf-profiler v0.0.202645
+	go.uber.org/zap v1.28.0
 )
 
 require (
@@ -64,7 +65,6 @@ require (
 	go.opentelemetry.io/proto/otlp v1.11.1 // indirect
 	go.opentelemetry.io/proto/otlp/processcontext/v1development v0.4.1 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	go.uber.org/zap v1.28.0 // indirect
 	go.uber.org/zap/exp v0.3.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.5 // indirect
 	golang.org/x/arch v0.32.0 // indirect
