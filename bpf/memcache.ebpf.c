@@ -133,7 +133,6 @@ int read_perf_event_hook(struct bpf_perf_event_data *ctx) {
     }
 
     bpf_map_update_elem(&memcache_value, &key, &normalized, BPF_ANY);
-    bpf_printk("cache event sample: normalized=%llu (period=%llu)", normalized, ctx->sample_period);
     bpf_tail_call(ctx, &memcache_trampoline, 0);
     return 0;
 }
